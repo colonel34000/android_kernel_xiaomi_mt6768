@@ -1,0 +1,59 @@
+name: Build Reviver Kernel (lancelot)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Maximize Build Space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python3 python-is-python3 cpio
+
+      - name: Checkout Kernel Source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Download Proton Clang
+        run: |
+          DOMAIN="github.com"
+          USER_CLANG="kdrag0n"
+          REPO_CLANG="proton-clang"
+          git clone --depth=1 "https://${DOMAIN}/${USER_CLANG}/${REPO_CLANG}.git" clang
+
+      - name: Compile Kernel
+        run: |
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export PATH="$PWD/clang/bin:$PATH"
+          mkdir -p scripts/reviver
+          printf '#!/bin/bash\nexit 0\n' > scripts/reviver/patch-kpm.sh
+          chmod +x scripts/reviver/patch-kpm.sh
+          make O=out ARCH=arm64 vendor/mt6768_defconfig vendor/lancelot.config
+          make O=out ARCH=arm64 headers_install
+          make -j$(nproc --all) O=out ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+
+      - name: Package Flashable AnyKernel3 Zip
+        run: |
+          DOMAIN="github.com"
+          USER_AK="osm0sis"
+          REPO_AK="AnyKernel3"
+          git clone --depth=1 "https://${DOMAIN}/${USER_AK}/${REPO_AK}.git" AnyKernel3
+          gzip -9 -c out/arch/arm64/boot/Image > AnyKernel3/Image.gz
+          find out/arch/arm64/boot/ -name "*.dtb" -exec cp {} AnyKernel3/dtb \;
+          find out/arch/arm64/boot/ -name "dtbo.img" -exec cp {} AnyKernel3/ \;
+          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
+          sed -i 's|BLOCK=/dev/block/platform/omap/omap_hsmmc.0/by-name/boot;|BLOCK=/dev/block/by-name/boot;|g' AnyKernel3/anykernel.sh
+          sed -i 's/IS_SLOT_DEVICE=auto;/IS_SLOT_DEVICE=0;/g' AnyKernel3/anykernel.sh
+          cd AnyKernel3
+          zip -r9 ../Reviver-Kernel-lancelot-RT5370-Flashable.zip * -x .git README.md *placeholder
+
+      - name: Upload Kernel Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Reviver-Kernel-lancelot-RT5370-Flashable
+          path: Reviver-Kernel-lancelot-RT5370-Flashable.zip
